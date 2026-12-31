@@ -95,30 +95,6 @@ modal.onkeydown=e=>{
  }
 }
 
-// Native scroll snapping keeps touch, trackpad and keyboard navigation in sync.
-const rail=$('#rail')
-if(rail){
- const [back,forward]=document.querySelectorAll('.rail-control button')
- const slides=[...rail.children]
- const distance=()=>slides[1].offsetLeft-slides[0].offsetLeft
- function refresh(){
-  const start=rail.scrollLeft
-  back.disabled=start<2
-  forward.disabled=start+rail.clientWidth>=rail.scrollWidth-2
-  const visible=slides.map((el,i)=>[el.offsetLeft-slides[0].offsetLeft-start,i+1]).filter(([x])=>x>=-2&&x+slides[0].clientWidth<=rail.clientWidth+2)
-  if(visible.length) $('.rail-control span').textContent=visible[0][1]+(visible.length>1?'–'+visible.at(-1)[1]:'')+' / '+slides.length
- }
- function step(delta){rail.scrollBy({left:distance()*delta,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})}
- back.onclick=()=>step(-1)
- forward.onclick=()=>step(1)
- rail.onkeydown=e=>{
-  if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();step(e.key==='ArrowLeft'?-1:1)}
- }
- rail.addEventListener('scroll',refresh,{passive:true})
- new ResizeObserver(refresh).observe(rail)
- refresh()
-}
-
 const stillMotion=matchMedia('(prefers-reduced-motion: reduce)')
 let sample,delay,active
 function stopSample(){
@@ -168,7 +144,64 @@ if(!stillMotion.matches){
  const reveals=new IntersectionObserver(entries=>entries.forEach(({target,isIntersecting})=>{
   if(isIntersecting){target.classList.add('in');reveals.unobserve(target)}
  }),{rootMargin:'0px 0px 85px 0px'})
- document.querySelectorAll('.lead-row,.selection-grid .panel,#more-work,#short,.bio,.career li,.credentials').forEach(el=>{
+ document.querySelectorAll('.lead-row,.selection-grid .panel,#short,#categories,.bio,.career li,.credentials').forEach(el=>{
   if(el.getBoundingClientRect().top>innerHeight){el.classList.add('appear');reveals.observe(el)}
  })
 }
+
+// Keep the reading position on its own history entry, including each list's filter.
+const returnKey='portfolio:outgoing:'+new URL('.',location.href).pathname
+const plainClick=e=>!e.defaultPrevented&&e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey
+const listLinks='main a.panel,main a.genre,main a.workcard,main a.textclip,.career a,.collection h2 a'
+const links=()=>Array.from(document.querySelectorAll(listLinks))
+function initReturn(){
+ const backLinks=document.querySelectorAll('.return-link')
+ let from=history.state?.portfolioFrom
+ try{
+  const ticket=JSON.parse(sessionStorage.getItem(returnKey))
+  sessionStorage.removeItem(returnKey)
+  // Only a click in this tab can opt into history navigation. Direct visits use the HTML link.
+  if(!from&&ticket?.to===location.href&&Date.now()-ticket.time<60000&&history.length>1){
+   from=ticket.from
+   history.replaceState({...history.state,portfolioFrom:from},'')
+  }
+ }catch{} // Native navigation still works with storage disabled.
+ if(from)for(const a of backLinks){
+  a.href=from.href
+  a.addEventListener('click',e=>{
+   if(!plainClick(e))return
+   e.preventDefault()
+   history.go(-from.steps)
+  })
+ }
+ document.addEventListener('click',e=>{
+  if(!plainClick(e))return
+  const a=e.target.closest('a')
+  if(!a||a.target||a.origin!==location.origin)return
+  const index=links().indexOf(a)
+  let parent
+  if(index>=0){
+   const spot={index,href:a.href,top:a.getBoundingClientRect().top,y:scrollY}
+   history.replaceState({...history.state,portfolioSpot:spot},'')
+   parent={href:location.href,steps:1}
+  }else if(from&&a.matches('.pager a,.lang')){
+   parent={...from,steps:from.steps+1}
+  }else return
+  try{sessionStorage.setItem(returnKey,JSON.stringify({from:parent,to:a.href,time:Date.now()}))}catch{}
+ })
+}
+initReturn()
+window.addEventListener('pageshow',async e=>{
+ const spot=history.state?.portfolioSpot
+ if(!spot||(!e.persisted&&performance.getEntriesByType('navigation')[0]?.type!=='back_forward'))return
+ await document.fonts.ready
+ requestAnimationFrame(()=>{
+  const a=links()[spot.index]
+  let top=spot.y
+  if(a?.href===spot.href&&a.getClientRects().length){
+   a.focus({preventScroll:true})
+   top=scrollY+a.getBoundingClientRect().top-spot.top
+  }
+  window.scrollTo({top,behavior:'instant'})
+ })
+})

@@ -7,7 +7,7 @@
  const key=s=>{let n=2166136261;for(const c of s)n=Math.imul(n^c.codePointAt(0),16777619);return (n>>>0).toString(36)}
  while(walker.nextNode()){
   const node=walker.currentNode,el=node.parentElement,text=node.data.trim()
-  if(!text||!/[A-Za-z0-9ก-๙]/.test(text)||el.closest('script,style,svg,.transport time,.rail-control,.count,.lang,.skip,#now,#status,#backup'))continue
+  if(!text||!/[A-Za-z0-9ก-๙]/.test(text)||el.closest('script,style,svg,.transport time,.count,.lang,.skip,#now,#status,#backup'))continue
   const container=el.closest('header,footer,dialog,section,.hero')
   const block=el.closest('[data-play],[data-id],[data-filter],.career a')
   const area=container?.id||container?.className||container?.tagName||''
@@ -26,7 +26,6 @@
  }
  deck('selected','#work .panel',['.lead-row','.selection-grid'])
  deck('genres','.genre-grid .genre',['.genre-grid'])
- deck('rail','#rail .workcard',['#rail'])
  deck('short','#short .vertical button[data-play]',['.vertical'])
  deck('grid','.works .grid .workcard',['.grid'])
  const active=window.portfolioCustom||{}
