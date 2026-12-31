@@ -26,7 +26,7 @@
  }
  deck('selected','#work .panel',['.lead-row','.selection-grid'])
  deck('genres','.genre-grid .genre',['.genre-grid'])
- deck('short','#short .vertical button[data-play]',['.vertical'])
+ deck('short','#short .vertical > [data-play], #short .vertical > [data-id]',['.vertical'])
  deck('grid','.works .grid .workcard',['.grid'])
  const active=window.portfolioCustom||{}
  const mobile=matchMedia('(max-width: 700px)')
@@ -71,10 +71,7 @@
     const parent=document.querySelector(items.targets[i===0?0:1]||items.targets[0])
     parent.append(el)
     if(name==='selected')el.querySelector('.count').firstChild.data=String(i+1).padStart(2,'0')
-    if(name==='short'&&document.body.classList.contains('index')){
-     el.toggleAttribute('data-extra',i>=4)
-     el.hidden=i>=4
-    }
+
    })
   }
   styles()

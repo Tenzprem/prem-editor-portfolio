@@ -52,42 +52,126 @@ document.querySelectorAll('[data-filter]').forEach(btn=>{
  if(history.state?.[area.id||'all']===key)filter()
 })
 const modal=$('dialog'),stage=$('#screen'),backup=$('#backup'),statusEl=$('#status')
-let group,index,origin
-function show(k,preview=false){
+let group,index,origin,shortMode=false
+const shortDetails=$('#short-details'),swipeHelp=$('#swipe-help')
+let lastSwipe=0
+const localized=value=>value?.[th?'th':'en']||''
+function shortQueue(){
+ const ordered=[...document.querySelectorAll('#short .vertical > [data-play], #short .vertical > [data-id]')].map(el=>el.dataset.play||el.dataset.id)
+ return ordered.length?ordered:library.shortOrder
+}
+function updateShortInfo(k){
+ const info=library.shortInfo[k]
+ shortDetails.hidden=!shortMode
+ swipeHelp.hidden=!shortMode
+ modal.classList.toggle('short-viewer',shortMode)
+ if(!shortMode)return
+ $('#short-organization').textContent=localized(info.organization)
+ $('#short-credit').textContent=[localized(info.role),info.year?tr('Year ','ปีผลิต ')+info.year:tr('Year not confirmed','ยังไม่ยืนยันปีผลิต')].join(' · ')
+ $('#short-category').textContent=localized(info.category)+(info.logo==='logo-looke.webp'?' · '+localized(info.project):'')
+ $('#short-counter').textContent=(index+1)+' / '+group.length
+ const logo=$('#short-logo')
+ logo.hidden=!info.logo
+ if(info.logo){logo.src='assets/'+info.logo;logo.alt=localized(info.organization)}
+ else logo.removeAttribute('src')
+}
+function showBlockedShort(k){
+ const v=library.videos[k],info=library.shortInfo[k]
+ const card=document.createElement('div')
+ card.className='short-blocked'
+ const asset=v.thumbnail||info.artwork||info.logo
+ if(asset){const image=document.createElement('img');image.src='assets/'+asset;image.alt='';card.append(image)}
+ const content=document.createElement('div')
+ const title=document.createElement('strong');title.textContent=tr('TikTok','TikTok')
+ const retry=document.createElement('button');retry.type='button';retry.className='retry-embed';retry.textContent=tr('Try embedded player','ลองเล่นในเว็บ')
+ retry.onclick=()=>show(k,false,true)
+ content.append(title,retry);card.append(content);stage.append(card)
+ statusEl.textContent=tr('This post currently opens on TikTok. Swipe to continue browsing.','คลิปนี้เปิดดูบน TikTok ได้ ปัดเพื่อดูคลิปถัดไป')
+}
+function show(k,preview=false,forceEmbed=false){
  const v=library.videos[k]
  const series=origin?.closest('.collection')
- group=series?[...series.querySelectorAll('[data-play]')].map(btn=>btn.dataset.play):library.groups.find(g=>g.includes(k))
+ shortMode=Boolean(library.shortInfo?.[k]);
+ group=shortMode?shortQueue():series?[...series.querySelectorAll('[data-play]')].map(btn=>btn.dataset.play):library.groups.find(g=>g.includes(k))
  index=group.indexOf(k)
  $('#now').textContent=v.title[th?'th':'en']
+ updateShortInfo(k)
  $('#prev').hidden=$('#next').hidden=group.length===1
  stage.replaceChildren()
+ modal.classList.remove('touch-controls')
  const local=preview||v.provider==='mp4'
  const el=document.createElement(local?'video':'iframe')
  stage.style.setProperty('--ratio',v.provider==='instagram'&&!preview?0.74:v.aspect.split('/').reduce((a,b)=>a/b))
- if(local){el.controls=true;el.autoplay=true;el.playsInline=true;el.muted=preview}
+ if(local){el.controls=true;el.autoplay=true;el.playsInline=true;el.muted=preview;if(shortMode&&v.thumbnail)el.poster='assets/'+v.thumbnail}
  else{el.title=$('#now').textContent;el.allow='autoplay; encrypted-media; fullscreen; picture-in-picture';el.allowFullscreen=true}
- el.src=preview?'assets/'+v.preview:source(v)
- stage.append(el)
- $('#original').hidden=!v.canonicalUrl||v.embedStatus==='playing';$('#original').href=v.canonicalUrl
+ if(shortMode&&v.embedStatus==='blocked'&&!preview&&!forceEmbed){showBlockedShort(k)}else{el.src=preview?'assets/'+v.preview:source(v);stage.append(el)}
+ const original=$('#original')
+ original.hidden=!v.canonicalUrl||(shortMode&&v.provider==="tiktok"&&v.embedStatus==="playing")
+ original.href=v.canonicalUrl
+ const platform={facebook:'Facebook',tiktok:'TikTok',instagram:'Instagram',youtube:'YouTube'}[v.provider]
+ original.textContent=platform?tr('Open on '+platform+' ↗','เปิดบน '+platform+' ↗'):tr('Original post ↗','โพสต์ต้นฉบับ ↗')
  backup.hidden=!v.preview||v.embedStatus==="blocked"
  backup.textContent=preview?tr('Original player','เครื่องเล่นต้นฉบับ'):tr('Silent preview','ดูตัวอย่างเงียบ')
  backup.onclick=()=>show(k,!preview)
- statusEl.textContent=v.notice?[v.notice,v.usage].map(x=>x[th?'th':'en']).join(' · '):preview?tr('Silent excerpt from the original portfolio','ตัวอย่างเงียบจากพอร์ตเดิม'):v.embedStatus==='playing'?'':tr('Playback may be restricted. Press play in the embedded player or try the next clip.','แพลตฟอร์มอาจจำกัดการเล่น ลองกดเล่นในกรอบวิดีโอหรือเลือกคลิปถัดไป')
+ if(shortMode&&v.provider==='tiktok'&&v.embedStatus==='playing'){
+  backup.hidden=false
+  backup.textContent=tr('Reload clip','โหลดคลิปใหม่')
+  backup.onclick=()=>show(k,false,true)
+ }
+ statusEl.textContent=v.notice?[v.notice,v.usage].map(x=>x[th?'th':'en']).join(' · '):preview?tr('Silent excerpt from the original portfolio','ตัวอย่างวิดีโอแบบไม่มีเสียง'):v.embedStatus==='playing'?'':tr('Playback may be restricted. Press play in the embedded player or try the next clip.','ถ้าคลิปไม่เล่น ลองเปิดโพสต์ต้นฉบับ')
+ if(shortMode&&v.embedStatus==='blocked')statusEl.textContent=tr('Playback may be limited by TikTok. Swipe to continue.','ถ้าคลิปไม่เล่น ปัดดูคลิปถัดไปหรือเปิดบน TikTok')
  el.onerror=()=>statusEl.textContent=tr('Playback unavailable','ไม่สามารถเล่นวิดีโอนี้ได้')
 }
 function openClip(k){
  const v=library.videos[k]
  show(k,!!v.preview&&v.embedStatus!=='playing')
 }
-document.querySelectorAll('[data-play]').forEach(btn=>btn.onclick=async()=>{
+document.querySelectorAll('[data-play],[data-short-open]').forEach(btn=>btn.addEventListener('click',e=>{
+ if(btn.dataset.shortOpen){if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault()}
  origin=btn
- openClip(btn.dataset.play);modal.showModal();$('.close').focus()
+ openClip(btn.dataset.play||btn.dataset.shortOpen);modal.showModal();$('.close').focus()
+}))
+function moveShort(step){
+ if(!shortMode||!modal.open||Date.now()-lastSwipe<320)return
+ lastSwipe=Date.now()
+ const next=group[(index+step+group.length)%group.length]
+ openClip(next)
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+  stage.animate([{opacity:.5,transform:step>0?'translateY(18px) scale(.97)':'translateY(-18px) scale(.97)'},{opacity:1,transform:'none'}],{duration:240,easing:'ease-out'})
+ }
+}
+let touchStart=null
+modal.addEventListener('touchstart',e=>{
+ if(shortMode&&e.touches.length===1)touchStart={x:e.touches[0].clientX,y:e.touches[0].clientY}
+},{passive:true})
+modal.addEventListener('touchend',e=>{
+ if(!touchStart||!shortMode)return
+ const dx=e.changedTouches[0].clientX-touchStart.x,dy=e.changedTouches[0].clientY-touchStart.y
+ touchStart=null
+ if(Math.abs(dy)>45&&Math.abs(dy)>Math.abs(dx)*1.4){
+  if(e.cancelable&&e.target.closest('.swipe-surface,.swipe-edge'))e.preventDefault()
+  moveShort(dy<0?1:-1)
+ }
+},{passive:false})
+const swipeSurface=$('.swipe-surface')
+let controlTimer
+swipeSurface.addEventListener('click',()=>{
+ if(!shortMode)return
+ modal.classList.add('touch-controls')
+ clearTimeout(controlTimer)
+ controlTimer=setTimeout(()=>modal.classList.remove('touch-controls'),3500)
 })
-$('#prev').onclick=()=>openClip(group[(index+group.length-1)%group.length])
-$('#next').onclick=()=>openClip(group[(index+1)%group.length])
+modal.addEventListener('touchcancel',()=>touchStart=null)
+modal.addEventListener('wheel',e=>{
+ if(shortMode&&Math.abs(e.deltaY)>18){e.preventDefault();moveShort(e.deltaY>0?1:-1)}
+},{passive:false})
+
+$('#prev').onclick=()=>shortMode?moveShort(-1):openClip(group[(index+group.length-1)%group.length])
+$('#next').onclick=()=>shortMode?moveShort(1):openClip(group[(index+1)%group.length])
 $('.close').onclick=()=>modal.close()
-modal.onclose=()=>{stage.replaceChildren();origin.focus({preventScroll:true})}
+modal.onclose=()=>{clearTimeout(controlTimer);modal.classList.remove('touch-controls');stage.replaceChildren();shortMode=false;shortDetails.hidden=swipeHelp.hidden=true;modal.classList.remove('short-viewer');origin?.focus({preventScroll:true})}
 modal.onkeydown=e=>{
+ if(shortMode&&['ArrowUp','ArrowDown','PageUp','PageDown'].includes(e.key)){e.preventDefault();moveShort(['ArrowDown','PageDown'].includes(e.key)?1:-1);return}
  if(e.key==='Tab'){
   const first=$('.close'),last=[...modal.querySelectorAll('button:not([hidden]),video,iframe,a:not([hidden])')].pop()
   if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
@@ -205,3 +289,13 @@ window.addEventListener('pageshow',async e=>{
   window.scrollTo({top,behavior:'instant'})
  })
 })
+
+// Keep the main navigation available after the opening film.
+if(document.body.classList.contains('index')){
+ const header=document.querySelector('header')
+ const hero=document.querySelector('.hero')
+ const syncHeader=()=>header.classList.toggle('is-floating',hero.getBoundingClientRect().bottom<0)
+ window.addEventListener('scroll',syncHeader,{passive:true})
+ window.addEventListener('resize',syncHeader)
+ syncHeader()
+}
