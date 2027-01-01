@@ -88,6 +88,104 @@ function showBlockedShort(k){
  content.append(title,retry);card.append(content);stage.append(card)
  statusEl.textContent=tr('This post currently opens on TikTok. Swipe to continue browsing.','คลิปนี้เปิดดูบน TikTok ได้ ปัดเพื่อดูคลิปถัดไป')
 }
+// One active playback session. Asynchronous provider callbacks must belong to it.
+let playback=null,playbackSerial=0,fbReady=null,ytReady=null
+function currentPlayback(session){return playback===session}
+function later(session,fn,ms){session.timers.push(setTimeout(()=>{if(currentPlayback(session))fn()},ms))}
+function tiktokCommand(session,type){
+ const frame=session.media
+ if(frame?.contentWindow)frame.contentWindow.postMessage({'x-tiktok-player':true,type},'https://www.tiktok.com')
+}
+function stopPlayback(){
+ const old=playback
+ playback=null
+ if(old){
+  old.timers.forEach(clearTimeout)
+  old.subscriptions?.forEach(sub=>{try{sub.release()}catch{}})
+  try{old.fb?.pause()}catch{}
+  try{old.yt?.stopVideo();old.yt?.destroy()}catch{}
+  if(old.provider==='tiktok')tiktokCommand(old,'pause')
+ }
+ stage.querySelectorAll('video').forEach(v=>{v.pause();v.removeAttribute('src');v.load()})
+ stage.querySelectorAll('iframe').forEach(f=>{f.src='about:blank';f.remove()})
+ stage.replaceChildren()
+}
+function facebookSDK(){
+ if(fbReady)return fbReady
+ fbReady=new Promise((resolve,reject)=>{
+  if(window.FB?.XFBML){resolve(window.FB);return}
+  window.fbAsyncInit=()=>resolve(window.FB)
+  const script=document.createElement('script')
+  script.async=true;script.crossOrigin='anonymous'
+  script.src='https://connect.facebook.net/en_US/sdk.js#xfbml=1&version=v3.2'
+  script.onerror=()=>reject(new Error('Facebook SDK unavailable'))
+  document.head.append(script)
+  setTimeout(()=>reject(new Error('Facebook SDK timeout')),9000)
+ })
+ return fbReady
+}
+function youtubeSDK(){
+ if(ytReady)return ytReady
+ ytReady=new Promise((resolve,reject)=>{
+  if(window.YT?.Player){resolve(window.YT);return}
+  window.onYouTubeIframeAPIReady=()=>resolve(window.YT)
+  const script=document.createElement('script');script.src='https://www.youtube.com/iframe_api';script.async=true
+  script.onerror=reject;document.head.append(script)
+  setTimeout(()=>reject(new Error('YouTube API timeout')),9000)
+ })
+ return ytReady
+}
+function playLocal(session,el){
+ el.play().catch(()=>{
+  if(!currentPlayback(session))return
+  el.muted=true;el.play().catch(()=>{})
+ })
+}
+function mountFacebook(session,v){
+ // Public social-plugin SDK provides the supported player.play()/pause() API.
+ const box=document.createElement('div');box.className='fb-slot';stage.append(box)
+ facebookSDK().then(FB=>{
+  if(!currentPlayback(session))return
+  const id='fb-short-'+session.serial
+  const plugin=document.createElement('div');plugin.className='fb-video';plugin.id=id
+  plugin.dataset.href=v.canonicalUrl;plugin.dataset.width=String(Math.max(220,Math.round(stage.clientWidth)))
+  plugin.dataset.autoplay='true';plugin.dataset.allowfullscreen='true'
+  const ready=msg=>{
+   if(msg.type!=='video'||msg.id!==id)return
+   FB.Event.unsubscribe('xfbml.ready',ready)
+   if(!currentPlayback(session)){try{msg.instance.pause()}catch{};return}
+   session.fb=msg.instance
+   try{msg.instance.play();msg.instance.unmute()}catch{}
+   later(session,()=>{
+    try{
+     const before=msg.instance.getCurrentPosition()
+     later(session,()=>{try{if(msg.instance.getCurrentPosition()-before<.08){msg.instance.mute();msg.instance.play()}}catch{}},700)
+    }catch{}
+   },1200)
+  }
+  FB.Event.subscribe('xfbml.ready',ready)
+  session.subscriptions.push({release:()=>FB.Event.unsubscribe('xfbml.ready',ready)})
+  box.append(plugin);FB.XFBML.parse(box)
+ }).catch(()=>{
+  if(!currentPlayback(session))return
+  box.remove()
+  const iframe=document.createElement('iframe');iframe.title=localized(v.title);iframe.allow='autoplay; encrypted-media; fullscreen';iframe.allowFullscreen=true
+  iframe.src=source(v);session.media=iframe;stage.append(iframe)
+ })
+}
+window.addEventListener('message',event=>{
+ const session=playback
+ if(!session||session.provider!=='tiktok'||event.origin!=='https://www.tiktok.com'||event.source!==session.media?.contentWindow)return
+ const data=event.data
+ if(!data||data['x-tiktok-player']!==true)return
+ if(data.type==='onPlayerReady'){
+  tiktokCommand(session,'unMute')
+  tiktokCommand(session,'play')
+  later(session,()=>{if(!session.started){tiktokCommand(session,'mute');tiktokCommand(session,'play')}},1700)
+ }
+ if(data.type==='onStateChange'&&data.value===1)session.started=true
+ if(data.type==='onCurrentTime'&&data.value?.currentTime>.1)session.started=true
+})
 function show(k,preview=false,forceEmbed=false){
  const v=library.videos[k]
  const series=origin?.closest('.collection')
@@ -97,14 +195,34 @@ function show(k,preview=false,forceEmbed=false){
  $('#now').textContent=v.title[th?'th':'en']
  updateShortInfo(k)
  $('#prev').hidden=$('#next').hidden=group.length===1
- stage.replaceChildren()
+ stopPlayback()
  modal.classList.remove('touch-controls')
  const local=preview||v.provider==='mp4'
  const el=document.createElement(local?'video':'iframe')
  stage.style.setProperty('--ratio',v.provider==='instagram'&&!preview?0.74:v.aspect.split('/').reduce((a,b)=>a/b))
  if(local){el.controls=true;el.autoplay=true;el.playsInline=true;el.muted=preview;if(shortMode&&v.thumbnail)el.poster='assets/'+v.thumbnail}
  else{el.title=$('#now').textContent;el.allow='autoplay; encrypted-media; fullscreen; picture-in-picture';el.allowFullscreen=true}
- if(shortMode&&v.embedStatus==='blocked'&&!preview&&!forceEmbed){showBlockedShort(k)}else{el.src=preview?'assets/'+v.preview:source(v);stage.append(el)}
+ const session={serial:++playbackSerial,provider:local?'mp4':v.provider,media:el,timers:[],subscriptions:[],started:false}
+ playback=session
+ if(shortMode&&v.embedStatus==='blocked'&&!preview&&!forceEmbed){showBlockedShort(k)}
+ else if(shortMode&&!local&&v.provider==='facebook'){mountFacebook(session,v)}
+ else{
+  el.src=preview?'assets/'+v.preview:source(v)
+  if(shortMode&&v.provider==='youtube')el.src+='&enablejsapi=1&origin='+encodeURIComponent(location.origin)
+  if(shortMode&&v.provider==='tiktok')el.src+='&loop=1'
+  stage.append(el)
+  if(local)playLocal(session,el)
+  if(shortMode&&v.provider==='youtube'){
+   youtubeSDK().then(YT=>{
+    if(!currentPlayback(session))return
+    session.yt=new YT.Player(el,{events:{onReady:event=>{
+     if(!currentPlayback(session))return
+     event.target.playVideo()
+     later(session,()=>{if(event.target.getPlayerState()!==1){event.target.mute();event.target.playVideo()}},1800)
+    }}})
+   }).catch(()=>{})
+  }
+ }
  const original=$('#original')
  original.hidden=!v.canonicalUrl||(shortMode&&v.provider==="tiktok"&&v.embedStatus==="playing")
  original.href=v.canonicalUrl
@@ -168,8 +286,10 @@ modal.addEventListener('wheel',e=>{
 
 $('#prev').onclick=()=>shortMode?moveShort(-1):openClip(group[(index+group.length-1)%group.length])
 $('#next').onclick=()=>shortMode?moveShort(1):openClip(group[(index+1)%group.length])
-$('.close').onclick=()=>modal.close()
-modal.onclose=()=>{clearTimeout(controlTimer);modal.classList.remove('touch-controls');stage.replaceChildren();shortMode=false;shortDetails.hidden=swipeHelp.hidden=true;modal.classList.remove('short-viewer');origin?.focus({preventScroll:true})}
+$('.close').onclick=()=>{stopPlayback();modal.close()}
+modal.addEventListener('cancel',stopPlayback)
+window.addEventListener('pagehide',stopPlayback)
+modal.onclose=()=>{clearTimeout(controlTimer);modal.classList.remove('touch-controls');stopPlayback();shortMode=false;shortDetails.hidden=swipeHelp.hidden=true;modal.classList.remove('short-viewer');origin?.focus({preventScroll:true})}
 modal.onkeydown=e=>{
  if(shortMode&&['ArrowUp','ArrowDown','PageUp','PageDown'].includes(e.key)){e.preventDefault();moveShort(['ArrowDown','PageDown'].includes(e.key)?1:-1);return}
  if(e.key==='Tab'){
