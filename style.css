@@ -479,3 +479,33 @@ html:has(header.is-floating){scroll-padding-top:72px}
 }
 .short-viewer #screen .fb-slot{width:100%;height:100%;display:grid;place-items:center;overflow:hidden}
 .short-viewer .fb-slot .fb-video,.short-viewer .fb-slot .fb-video>span,.short-viewer .fb-slot iframe{max-width:100%;max-height:100%;width:100%!important;height:100%!important}
+
+/* Compact entry into the vertical feed. All clips remain in its shared queue. */
+.short-shelf{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;margin-top:22px}
+.short-shelf .vertical{display:flex;align-items:flex-start;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0;padding:0 0 12px;scrollbar-width:thin;scrollbar-color:var(--gold) transparent}
+.short-shelf .vertical>*{flex:0 0 clamp(155px,22vw,240px);min-width:0;scroll-snap-align:start}
+.short-shelf .vertical .frame,.short-shelf .fallback-frame{aspect-ratio:9/16}
+.short-shelf-copy{display:none;align-self:center}
+.short-shelf.discover{grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:clamp(16px,5vw,72px);align-items:center;max-width:780px}
+.short-shelf.discover .vertical>*{flex-basis:100%}
+.short-shelf.discover .short-shelf-copy{display:block}
+.short-kicker{color:var(--gold);font:12px/1.4 Mono;letter-spacing:.1em;text-transform:uppercase}
+.short-shelf-copy h3{font-size:clamp(22px,3vw,42px);line-height:1.25;margin:12px 0}
+.short-shelf-copy p:not(.short-kicker){color:var(--muted);line-height:1.6;margin:12px 0 18px}
+#short-shuffle{border:1px solid var(--rule);border-radius:4px;padding:9px 14px;min-height:44px;color:var(--gold);text-align:left}
+.short-viewer .screen-wrap{overflow:hidden}
+.short-transition-cover{position:absolute;z-index:1;pointer-events:none;background:#080808;overflow:hidden}
+.short-transition-cover img{width:100%;height:100%;object-fit:cover}
+.swipe-coach{position:absolute;z-index:3;bottom:18%;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:4px;border-radius:100px;padding:14px 18px;background:#111c;color:#fff;pointer-events:none;font:500 13px/1.3 Plex,Space;white-space:nowrap}
+.swipe-coach svg{width:34px;height:44px;animation:swipe-coach 1.3s ease-in-out infinite}
+@keyframes swipe-coach{0%,100%{transform:translateY(5px);opacity:.75}50%{transform:translateY(-8px);opacity:1}}
+#short-sound{color:var(--gold);white-space:nowrap}
+@media(max-width:600px){
+ .short-shelf.discover{grid-template-columns:minmax(0,1fr) minmax(0,.8fr);gap:14px}
+ .short-shelf-copy h3{font-size:21px}
+ .short-shelf-copy p:not(.short-kicker){font-size:13px;margin:8px 0 12px}
+ .short-shelf .vertical>*{flex-basis:44%}
+ .short-shelf .vertical .clip strong{font-size:15px}
+ .short-viewer .player-nav button{font-size:12px;padding-inline:5px}
+}
+@media(prefers-reduced-motion:reduce){.swipe-coach svg{animation:none}}
