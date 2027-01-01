@@ -46,8 +46,9 @@ const shelf=$('#short .short-shelf')
 if(shelf){
  const rail=shelf.querySelector('.vertical'),cards=[...rail.children],tabs=[...$('#short').querySelectorAll('[data-filter]')]
  const id=card=>card.dataset.play||card.dataset.id
- let spotlight=cards.find(card=>id(card)===history.state?.shortSpotlight)
- function pick(){const choices=cards.filter(card=>card!==spotlight);spotlight=choices[Math.floor(Math.random()*choices.length)]||cards[0]}
+ const discoveryCards=cards.filter(card=>!library.shortTail.includes(id(card)))
+ let spotlight=discoveryCards.find(card=>id(card)===history.state?.shortSpotlight)
+ function pick(){const choices=discoveryCards.filter(card=>card!==spotlight);spotlight=choices[Math.floor(Math.random()*choices.length)]||discoveryCards[0]}
  if(!spotlight)pick()
  function select(key){
   tabs.forEach(tab=>tab.setAttribute('aria-pressed',String(tab.dataset.filter===key)))
@@ -88,11 +89,12 @@ const localized=value=>value?.[th?'th':'en']||''
 function shortQueue(){
  const ordered=[...document.querySelectorAll('#short .vertical > [data-play], #short .vertical > [data-id]')].map(el=>el.dataset.play||el.dataset.id)
  const ids=ordered.length?ordered:library.shortOrder
+ const tail=ids.filter(id=>library.shortTail.includes(id)),representatives=ids.filter(id=>!library.shortTail.includes(id))
  const byOrganization=new Map()
- for(const id of ids){const org=library.shortInfo[id].organization.en;if(!byOrganization.has(org))byOrganization.set(org,[]);byOrganization.get(org).push(id)}
+ for(const id of representatives){const org=library.shortInfo[id].organization.en;if(!byOrganization.has(org))byOrganization.set(org,[]);byOrganization.get(org).push(id)}
  const queue=[]
- while(queue.length<ids.length)for(const clips of byOrganization.values())if(clips.length)queue.push(clips.shift())
- return queue
+ while(queue.length<representatives.length)for(const clips of byOrganization.values())if(clips.length)queue.push(clips.shift())
+ return queue.concat(tail)
 }
 function updateShortInfo(k){
  const info=library.shortInfo[k]
