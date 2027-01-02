@@ -50,19 +50,15 @@ const shelf=$('#short .short-shelf')
 if(shelf){
  const rail=shelf.querySelector('.vertical'),cards=[...rail.children],tabs=[...$('#short').querySelectorAll('[data-filter]')]
  const id=card=>card.dataset.play||card.dataset.id
- // The first clips are Prem's picks in order. The shuffle button only reaches the clips after them.
- const shown=cards.filter(card=>!library.shortTail.includes(id(card))),others=shown.slice(library.shortLead)
- let spotlight=shown.find(card=>id(card)===history.state?.shortSpotlight)||shown[0]
- if(others.includes(spotlight))shortQueue(id(spotlight))
- function pick(){const choices=others.filter(card=>card!==spotlight);spotlight=choices[Math.floor(Math.random()*choices.length)]||shown[0];shortQueue(id(spotlight))}
+ // The feed always opens on the first chosen clip, also after a reload in the same tab.
+ const spotlight=cards.find(card=>!library.shortTail.includes(id(card)))
  function select(key){
   tabs.forEach(tab=>tab.setAttribute('aria-pressed',String(tab.dataset.filter===key)))
   cards.forEach(card=>card.hidden=key==='all'?card!==spotlight:!card.dataset.tags.split(' ').includes(key))
   shelf.classList.toggle('discover',key==='all');rail.scrollLeft=0
-  history.replaceState({...history.state,short:key,shortSpotlight:id(spotlight)},'')
+  history.replaceState({...history.state,short:key},'')
  }
  tabs.forEach(tab=>tab.onclick=()=>select(tab.dataset.filter))
- $('#short-shuffle').onclick=()=>{pick();select('all')}
  select(tabs.some(tab=>tab.dataset.filter===history.state?.short)?history.state.short:'all')
 }
 document.querySelectorAll('[data-filter]').forEach(btn=>{
@@ -78,22 +74,93 @@ document.querySelectorAll('[data-filter]').forEach(btn=>{
 const modal=$('dialog'),stage=$('#screen'),backup=$('#backup'),statusEl=$('#status')
 let group,index,origin,shortMode=false
 const shortDetails=$('#short-details'),swipeHelp=$('#swipe-help')
-let lastSwipe=0, soundWanted=true, guideTimer, transitionCover, transitionAnimation
+let lastSwipe=0, soundWanted=true, soundBlocked=false, reloaded=false, guideTimer, slot, ticker
 const soundButton=$('#short-sound'),guide=$('.swipe-coach')
-function soundState(muted){soundButton.textContent=muted?tr('Unmute','เปิดเสียง'):tr('Mute','ปิดเสียง');soundButton.setAttribute('aria-pressed',String(!muted))}
+function soundState(muted){
+ const label=muted?tr('Unmute','เปิดเสียง'):tr('Mute','ปิดเสียง')
+ soundButton.setAttribute('aria-label',label);soundButton.setAttribute('aria-pressed',String(!muted))
+ soundButton.querySelector('span').textContent=muted?label:''
+}
 function setSound(session,on){
  if(!session)return
+ session.muted=!on
  try{if(session.provider==='mp4')session.media.muted=!on;else if(session.provider==='tiktok')tiktokCommand(session,on?'unMute':'mute');else if(session.fb)on?session.fb.unmute():session.fb.mute();else if(session.yt)on?session.yt.unMute():session.yt.mute()}catch{}
  soundState(!on)
 }
-soundButton.onclick=()=>{soundWanted=soundButton.getAttribute('aria-pressed')!=='true';setSound(playback,soundWanted);try{if(playback?.provider==='tiktok')tiktokCommand(playback,'play');else if(playback?.fb)playback.fb.play();else if(playback?.yt)playback.yt.playVideo();else playback?.media?.play?.().catch(()=>{})}catch{}}
+function playMedia(session,on=true){
+ if(!session)return
+ try{if(session.provider==='mp4')on?session.media.play().catch(()=>{}):session.media.pause();else if(session.provider==='tiktok')tiktokCommand(session,on?'play':'pause');else if(session.fb)on?session.fb.play():session.fb.pause();else if(session.yt)on?session.yt.playVideo():session.yt.pauseVideo()}catch{}
+}
+function position(session){
+ try{
+  if(session.provider==='mp4')return[session.media.currentTime,session.media.duration]
+  if(session.provider==='tiktok')return session.time||[0,0]
+  if(session.fb)return[session.fb.getCurrentPosition(),session.fb.getDuration()]
+  if(session.yt)return[session.yt.getCurrentTime(),session.yt.getDuration()]
+ }catch{}
+ return[0,0]
+}
+soundButton.onclick=()=>{
+ soundWanted=soundButton.getAttribute('aria-pressed')!=='true'
+ setPaused(false)
+ setSound(playback,soundWanted)
+ playMedia(playback)
+ if(soundWanted&&playback?.started&&playback.provider!=='mp4'){playback.retried=playback.asked=true;playback.probe=Date.now()}
+}
+function setPaused(on){
+ if(playback)playback.paused=on
+ modal.classList.toggle('is-paused',on)
+}
+// One clock for every provider. It drops the poster once the picture moves and recovers when a phone refuses sound.
+function watchShort(session){
+ clearInterval(ticker)
+ let last=0,still=0,age=0,movedAt=0
+ ticker=setInterval(()=>{
+  if(!currentPlayback(session)){clearInterval(ticker);return}
+  const [now,length]=position(session)
+  age+=250
+  if(now>last+.02||now<last-.5){still=0;if(now>.05&&!session.started){session.started=true;movedAt=age;session.poster?.remove();modal.classList.remove('is-stuck')}}
+  else still+=250
+  last=now
+  $('#short-progress').style.transform='scaleX('+(length?Math.min(1,now/length):0)+')'
+  if(session.paused)return
+  if(!session.started){
+   if(age>=2500&&!session.muted&&!session.forced){session.forced=true;setSound(session,false);playMedia(session)}
+   // A provider sometimes fails to load. Try once more before offering the original post.
+   if(age===6000&&!reloaded){reloaded=true;show(group[index]);return}
+   if(age===6000){modal.classList.add('is-stuck');session.poster?.remove()}
+   return
+  }
+  // Embedded players may start muted, so ask for sound once after the picture moves.
+  if(session.provider!=='mp4'&&soundWanted&&!soundBlocked&&!session.retried&&age-movedAt>=500){session.retried=true;session.probe=Date.now();still=0;setSound(session,true)}
+  if(session.probe){
+   if(still===500)playMedia(session)
+   else if(still>=1500){
+    session.probe=0;still=0;soundBlocked=true
+    setSound(session,false);playMedia(session)
+    // Some phones only allow sound after a tap inside the player itself, so let the next tap reach it.
+    if(session.asked){
+     document.activeElement?.blur?.();modal.classList.add('touch-controls')
+     soundButton.querySelector('span').textContent=tr('Tap the clip for sound','แตะที่คลิปเพื่อเปิดเสียง')
+     later(session,()=>{modal.classList.remove('touch-controls');soundState(session.muted)},7000)
+    }
+   }else if(Date.now()-session.probe>4000)session.probe=0
+  }
+  if(modal.classList.contains('touch-controls')&&document.activeElement?.tagName==='IFRAME'){
+   modal.classList.remove('touch-controls');modal.focus({preventScroll:true})
+   session.asked=false;session.probe=Date.now();still=0
+   setSound(session,true);playMedia(session)
+  }
+ },250)
+}
 function hideGuide(){clearTimeout(guideTimer);guide.hidden=true}
 function showGuide(){hideGuide();guide.hidden=false;guideTimer=setTimeout(hideGuide,4200)}
-function clearTransition(){transitionAnimation?.cancel();transitionCover?.remove();transitionCover=null}
+const calm=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
+function clearTransition(){stage.querySelectorAll('.slide').forEach(el=>{if(el!==slot){el.querySelectorAll('iframe').forEach(f=>f.src='about:blank');el.remove()}});slot?.getAnimations().forEach(a=>a.cancel());if(slot)slot.style.transform='';stage.querySelectorAll('.peek').forEach(el=>el.remove())}
 const localized=value=>value?.[th?'th':'en']||''
 // Chosen clips, then the rest in a new random order on each visit, then the clips kept for last.
-function shortQueue(start){
- if(shortFeed&&!start)return shortFeed
+function shortQueue(){
+ if(shortFeed)return shortFeed
  const ordered=[...document.querySelectorAll('#short .vertical > [data-play], #short .vertical > [data-id]')].map(el=>el.dataset.play||el.dataset.id)
  const ids=ordered.length?ordered:library.shortOrder,org=id=>library.shortInfo[id].organization.en
  const tail=ids.filter(id=>library.shortTail.includes(id)),shown=ids.filter(id=>!library.shortTail.includes(id))
@@ -101,7 +168,6 @@ function shortQueue(start){
  // Reshuffle until no organization follows itself. A cap keeps any future clip list safe.
  for(let tries=0;tries<100;tries++){
   for(let i=rest.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[rest[i],rest[j]]=[rest[j],rest[i]]}
-  if(rest.includes(start))rest.unshift(...rest.splice(rest.indexOf(start),1))
   const line=[...lead.slice(-1),...rest,...tail.slice(0,1)]
   if(line.every((id,i)=>!i||org(id)!==org(line[i-1])))break
  }
@@ -111,6 +177,7 @@ function updateShortInfo(k){
  const info=library.shortInfo[k]
  shortDetails.hidden=!shortMode
  swipeHelp.hidden=!shortMode
+ $('#short-progress').hidden=!shortMode
  soundButton.hidden=!shortMode
  modal.classList.toggle('short-viewer',shortMode)
  if(!shortMode)return
@@ -118,9 +185,11 @@ function updateShortInfo(k){
  $('#short-credit').textContent=[localized(info.role),info.year?tr('Year ','ปีผลิต ')+info.year:tr('Year not confirmed','ยังไม่ยืนยันปีผลิต')].join(' · ')
  $('#short-category').textContent=localized(info.category)+(info.logo==='logo-looke.webp'?' · '+localized(info.project):'')
  $('#short-counter').textContent=(index+1)+' / '+group.length
- const logo=$('#short-logo')
- logo.hidden=!info.logo
- if(info.logo){logo.src='assets/'+info.logo;logo.alt=localized(info.organization)}
+ $('#short-title').textContent=localized(library.videos[k].title)
+ const logo=$('#short-logo'),mark=$('#short-initial')
+ logo.hidden=!info.logo;mark.hidden=!!info.logo
+ mark.textContent=(info.organization.en.match(/[a-z0-9]/i)||[''])[0].toUpperCase()
+ if(info.logo){logo.src='assets/'+info.logo;logo.alt=''}
  else logo.removeAttribute('src')
 }
 function showBlockedShort(k){
@@ -133,7 +202,7 @@ function showBlockedShort(k){
  const title=document.createElement('strong');title.textContent=tr('TikTok','TikTok')
  const retry=document.createElement('button');retry.type='button';retry.className='retry-embed';retry.textContent=tr('Try embedded player','ลองเล่นในเว็บ')
  retry.onclick=()=>show(k,false,true)
- content.append(title,retry);card.append(content);stage.append(card)
+ content.append(title,retry);card.append(content);slot.append(card)
  statusEl.textContent=tr('This post currently opens on TikTok. Swipe to continue browsing.','คลิปนี้เปิดดูบน TikTok ได้ ปัดเพื่อดูคลิปถัดไป')
 }
 // One active playback session. Asynchronous provider callbacks must belong to it.
@@ -144,17 +213,19 @@ function tiktokCommand(session,type){
  const frame=session.media
  if(frame?.contentWindow)frame.contentWindow.postMessage({'x-tiktok-player':true,type},'https://www.tiktok.com')
 }
-function stopPlayback(){
+function stopPlayback(keep=false){
  const old=playback
  playback=null
+ clearInterval(ticker)
  if(old){
   old.timers.forEach(clearTimeout)
   old.subscriptions?.forEach(sub=>{try{sub.release()}catch{}})
-  try{old.fb?.pause()}catch{}
-  try{old.yt?.stopVideo();old.yt?.destroy()}catch{}
-  if(old.provider==='tiktok')tiktokCommand(old,'pause')
+  playMedia(old,false)
+  if(!keep)try{old.yt?.destroy()}catch{}
  }
- stage.querySelectorAll('video').forEach(v=>{v.pause();v.removeAttribute('src');v.load()})
+ stage.querySelectorAll('video').forEach(v=>v.pause())
+ if(keep===true)return
+ stage.querySelectorAll('video').forEach(v=>{v.removeAttribute('src');v.load()})
  stage.querySelectorAll('iframe').forEach(f=>{f.src='about:blank';f.remove()})
  stage.replaceChildren()
 }
@@ -185,43 +256,26 @@ function youtubeSDK(){
 }
 function playLocal(session,el){
  el.play().catch(()=>{
-  if(!currentPlayback(session))return
-  el.muted=true;el.play().catch(()=>{});if(shortMode)soundState(true)
+  if(!currentPlayback(session)||session.paused)return
+  session.muted=el.muted=true;el.play().catch(()=>{});if(shortMode)soundState(true)
  })
 }
 function mountFacebook(session,v){
  // Public social-plugin SDK provides the supported player.play()/pause() API.
- const box=document.createElement('div');box.className='fb-slot';stage.append(box)
+ const box=document.createElement('div');box.className='fb-slot';slot.prepend(box)
  facebookSDK().then(FB=>{
   if(!currentPlayback(session))return
   const id='fb-short-'+session.serial
   const plugin=document.createElement('div');plugin.className='fb-video';plugin.id=id
-  plugin.dataset.href=v.canonicalUrl;plugin.dataset.width=String(Math.max(220,Math.round(stage.clientWidth)))
+  plugin.dataset.href=v.canonicalUrl;plugin.dataset.width=String(Math.max(220,Math.round(box.clientWidth)))
   plugin.dataset.autoplay='true';plugin.dataset.allowfullscreen='true'
   const ready=msg=>{
    if(msg.type!=='video'||msg.id!==id)return
    FB.Event.unsubscribe('xfbml.ready',ready)
    if(!currentPlayback(session)){try{msg.instance.pause()}catch{};return}
    session.fb=msg.instance
-   try{setSound(session,soundWanted);msg.instance.play()}catch{}
-   function syncFacebookSound(){
-    if(!currentPlayback(session))return
-    try{soundState(msg.instance.isMuted())}catch{}
-   }
-   try{
-    session.subscriptions.push(msg.instance.subscribe('startedPlaying',()=>{
-     if(!currentPlayback(session))return
-     if(soundWanted&&!session.soundRetried){session.soundRetried=true;try{msg.instance.unmute()}catch{}}
-     later(session,syncFacebookSound,300)
-    }))
-   }catch{}
-   later(session,syncFacebookSound,2000)
-   later(session,()=>{
-    try{
-     const before=msg.instance.getCurrentPosition()
-     later(session,()=>{try{if(msg.instance.getCurrentPosition()-before<.08){msg.instance.mute();msg.instance.play();soundState(true);later(session,()=>{if(soundWanted){try{msg.instance.unmute()}catch{};later(session,syncFacebookSound,300)}},600)}}catch{}},700)
-    }catch{}
-   },1200)
+   setSound(session,soundWanted&&!soundBlocked&&!session.forced)
+   if(!session.paused)playMedia(session)
   }
   FB.Event.subscribe('xfbml.ready',ready)
   session.subscriptions.push({release:()=>FB.Event.unsubscribe('xfbml.ready',ready)})
@@ -230,7 +284,7 @@ function mountFacebook(session,v){
   if(!currentPlayback(session))return
   box.remove()
   const iframe=document.createElement('iframe');iframe.title=localized(v.title);iframe.allow='autoplay; encrypted-media; fullscreen';iframe.allowFullscreen=true
-  iframe.src=source(v);session.media=iframe;stage.append(iframe)
+  iframe.src=source(v);session.media=iframe;slot.prepend(iframe)
  })
 }
 window.addEventListener('message',event=>{
@@ -239,15 +293,12 @@ window.addEventListener('message',event=>{
  const data=event.data
  if(!data||data['x-tiktok-player']!==true)return
  if(data.type==='onPlayerReady'){
-  setSound(session,soundWanted)
-  tiktokCommand(session,'play')
-  later(session,()=>{if(!session.started){tiktokCommand(session,'mute');tiktokCommand(session,'play');soundState(true)}},1700)
+  setSound(session,soundWanted&&!soundBlocked&&!session.forced)
+  if(!session.paused)playMedia(session)
  }
- if(data.type==='onMute')soundState(typeof data.value==='boolean'?data.value:Boolean(data.value?.muted))
- if(data.type==='onStateChange'&&data.value===1){session.started=true;if(soundWanted&&!session.soundRetried){session.soundRetried=true;tiktokCommand(session,'unMute')}}
- if(data.type==='onCurrentTime'&&data.value?.currentTime>.1)session.started=true
+ if(data.type==='onCurrentTime'&&data.value)session.time=[data.value.currentTime||0,data.value.duration||0]
 })
-function show(k,preview=false,forceEmbed=false){
+function show(k,preview=false,forceEmbed=false,keep=false){
  const v=library.videos[k]
  const series=origin?.closest('.collection')
  shortMode=Boolean(library.shortInfo?.[k]);
@@ -256,37 +307,40 @@ function show(k,preview=false,forceEmbed=false){
  $('#now').textContent=v.title[th?'th':'en']
  updateShortInfo(k)
  $('#prev').hidden=$('#next').hidden=group.length===1
- stopPlayback()
- modal.classList.remove('touch-controls')
+ stopPlayback(keep)
+ modal.classList.remove('touch-controls','is-paused','is-stuck')
+ slot=document.createElement('div');slot.className='slide';stage.append(slot)
  const local=preview||v.provider==='mp4'
  const el=document.createElement(local?'video':'iframe')
  stage.style.setProperty('--ratio',v.provider==='instagram'&&!preview?0.74:v.aspect.split('/').reduce((a,b)=>a/b))
- if(local){el.controls=true;el.autoplay=true;el.playsInline=true;el.muted=preview||(shortMode&&!soundWanted);if(shortMode&&v.thumbnail)el.poster='assets/'+v.thumbnail}
+ if(local){el.controls=!shortMode;el.loop=shortMode;el.autoplay=true;el.playsInline=true;el.muted=preview||(shortMode&&!soundWanted);if(shortMode&&v.thumbnail)el.poster='assets/'+v.thumbnail}
  else{el.title=$('#now').textContent;el.allow='autoplay; encrypted-media; fullscreen; picture-in-picture';el.allowFullscreen=true}
- const session={serial:++playbackSerial,provider:local?'mp4':v.provider,media:el,timers:[],subscriptions:[],started:false}
+ const session={serial:++playbackSerial,provider:local?'mp4':v.provider,media:el,timers:[],subscriptions:[],started:false,muted:!soundWanted}
  playback=session
  if(shortMode){soundState(preview||!soundWanted);if(local)el.addEventListener('volumechange',()=>{if(currentPlayback(session))soundState(el.muted||el.volume===0)})}
+ if(shortMode&&v.thumbnail){const poster=document.createElement('img');poster.className='poster';poster.src='assets/'+v.thumbnail;poster.alt='';slot.append(poster);session.poster=poster}
  if(shortMode&&v.embedStatus==='blocked'&&!preview&&!forceEmbed){showBlockedShort(k)}
  else if(shortMode&&!local&&v.provider==='facebook'){mountFacebook(session,v)}
  else{
   el.src=preview?'assets/'+v.preview:source(v)
-  if(shortMode&&v.provider==='youtube')el.src+='&enablejsapi=1&origin='+encodeURIComponent(location.origin)
-  if(shortMode&&v.provider==='tiktok')el.src+='&loop=1'
-  stage.append(el)
+  if(shortMode&&v.provider==='youtube')el.src+='&controls=0&enablejsapi=1&origin='+encodeURIComponent(location.origin)
+  if(shortMode&&v.provider==='tiktok')el.src+='&loop=1&controls=0&music_info=0&description=0&rel=0&play_button=0&timestamp=0&progress_bar=0&fullscreen_button=0&volume_control=0&closed_caption=0'
+  slot.prepend(el)
   if(local)playLocal(session,el)
   if(shortMode&&v.provider==='youtube'){
    youtubeSDK().then(YT=>{
     if(!currentPlayback(session))return
     session.yt=new YT.Player(el,{events:{onReady:event=>{
      if(!currentPlayback(session))return
-     setSound(session,soundWanted);event.target.playVideo()
-     later(session,()=>{if(event.target.getPlayerState()!==1){event.target.mute();event.target.playVideo();soundState(true)}},1800)
+     setSound(session,soundWanted&&!soundBlocked&&!session.forced)
+     if(!session.paused)playMedia(session)
     }}})
    }).catch(()=>{})
   }
  }
+ if(shortMode&&!slot.querySelector('.short-blocked'))watchShort(session)
  const original=$('#original')
- original.hidden=!v.canonicalUrl||(shortMode&&v.provider==="tiktok"&&v.embedStatus==="playing")
+ original.hidden=!v.canonicalUrl
  original.href=v.canonicalUrl
  const platform={facebook:'Facebook',tiktok:'TikTok',instagram:'Instagram',youtube:'YouTube'}[v.provider]
  original.textContent=platform?tr('Open on '+platform+' ↗','เปิดบน '+platform+' ↗'):tr('Original post ↗','โพสต์ต้นฉบับ ↗')
@@ -302,58 +356,73 @@ function show(k,preview=false,forceEmbed=false){
  if(shortMode&&v.embedStatus==='blocked')statusEl.textContent=tr('Playback may be limited by TikTok. Swipe to continue.','ถ้าคลิปไม่เล่น ปัดดูคลิปถัดไปหรือเปิดบน TikTok')
  el.onerror=()=>statusEl.textContent=tr('Playback unavailable','ไม่สามารถเล่นวิดีโอนี้ได้')
 }
-function openClip(k){
+function openClip(k,keep){
  const v=library.videos[k]
- show(k,!!v.preview&&v.embedStatus!=='playing')
+ reloaded=false
+ show(k,!!v.preview&&v.embedStatus!=='playing',false,keep)
 }
 document.querySelectorAll('[data-play],[data-short-open]').forEach(btn=>btn.addEventListener('click',e=>{
  if(btn.dataset.shortOpen){if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault()}
  origin=btn
- openClip(btn.dataset.play||btn.dataset.shortOpen);modal.showModal();$('.close').focus();if(shortMode)showGuide()
+ openClip(btn.dataset.play||btn.dataset.shortOpen);modal.showModal();(shortMode?modal:$('.close')).focus();if(shortMode)showGuide()
 }))
-function moveShort(step){
+// The clip follows the finger, then the next one slides in, as in a phone feed.
+function moveShort(step,from=0){
  if(!shortMode||!modal.open||Date.now()-lastSwipe<320)return
  lastSwipe=Date.now()
  hideGuide();clearTransition()
- const old=library.videos[group[index]],next=group[(index+step+group.length)%group.length]
- const animate=!matchMedia('(prefers-reduced-motion: reduce)').matches
- if(animate){
-  const rect=stage.getBoundingClientRect(),wrap=stage.parentElement.getBoundingClientRect()
-  transitionCover=document.createElement('div');transitionCover.className='short-transition-cover'
-  Object.assign(transitionCover.style,{left:(rect.left-wrap.left)+'px',top:(rect.top-wrap.top)+'px',width:rect.width+'px',height:rect.height+'px'})
-  if(old.thumbnail){const image=document.createElement('img');image.src='assets/'+old.thumbnail;image.alt='';transitionCover.append(image)}
-  stage.parentElement.append(transitionCover)
- }
- openClip(next)
- if(animate){
-  const cover=transitionCover,offset=step>0?100:-100
-  cover.animate([{transform:'translateY(0)'},{transform:'translateY('+(-offset)+'%)'}],{duration:300,easing:'cubic-bezier(.2,.75,.25,1)'})
-  transitionAnimation=stage.animate([{transform:'translateY('+offset+'%) scale(.96)'},{transform:'translateY(0) scale(1)'}],{duration:300,easing:'cubic-bezier(.2,.75,.25,1)'})
-  transitionAnimation.finished.then(()=>{cover.remove();if(transitionCover===cover)transitionCover=null}).catch(()=>{})
- }
+ const next=group[(index+step+group.length)%group.length]
+ if(calm()){openClip(next);return}
+ const old=slot,height=stage.clientHeight,timing={duration:260,easing:'cubic-bezier(.2,.75,.25,1)',fill:'forwards'}
+ openClip(next,true)
+ slot.animate([{transform:`translateY(${step*height+from}px)`},{transform:'none'}],{...timing,fill:'none'})
+ old.animate([{transform:`translateY(${from}px)`},{transform:`translateY(${-step*height}px)`}],timing).finished.then(()=>{old.querySelectorAll('iframe').forEach(f=>f.src='about:blank');old.remove()}).catch(()=>{})
 }
 let touchStart=null
-modal.addEventListener('touchstart',e=>{
- if(shortMode&&e.touches.length===1)touchStart={x:e.touches[0].clientX,y:e.touches[0].clientY}
-},{passive:true})
-modal.addEventListener('touchend',e=>{
- if(!touchStart||!shortMode)return
- const dx=e.changedTouches[0].clientX-touchStart.x,dy=e.changedTouches[0].clientY-touchStart.y
- touchStart=null
- if(Math.abs(dy)>45&&Math.abs(dy)>Math.abs(dx)*1.4){
-  if(e.cancelable&&e.target.closest('.swipe-surface,.swipe-edge'))e.preventDefault()
-  moveShort(dy<0?1:-1)
- }
-},{passive:false})
 const swipeSurface=$('.swipe-surface')
-let controlTimer
+function peek(dy){
+ const step=dy<0?1:-1
+ let card=stage.querySelector('.peek')
+ if(!card||+card.dataset.step!==step){
+  card?.remove();card=document.createElement('img');card.className='peek';card.alt='';card.dataset.step=step
+  const v=library.videos[group[(index+step+group.length)%group.length]];if(v.thumbnail)card.src='assets/'+v.thumbnail
+  stage.append(card)
+ }
+ slot.style.transform=`translateY(${dy}px)`
+ card.style.transform=`translateY(${dy+step*stage.clientHeight}px)`
+}
+function settle(from){
+ stage.querySelector('.peek')?.remove();slot.style.transform=''
+ if(from&&!calm())slot.animate([{transform:`translateY(${from}px)`},{transform:'none'}],{duration:180,easing:'ease-out'})
+}
+modal.addEventListener('touchstart',e=>{
+ touchStart=shortMode&&e.touches.length===1&&!e.target.closest('button,a')?{x:e.touches[0].clientX,y:e.touches[0].clientY,at:Date.now()}:null
+},{passive:true})
+modal.addEventListener('touchmove',e=>{
+ if(!touchStart||!slot)return
+ const dx=e.touches[0].clientX-touchStart.x,dy=e.touches[0].clientY-touchStart.y
+ if(!touchStart.drag&&Math.abs(dy)>8&&Math.abs(dy)>Math.abs(dx)){touchStart.drag=true;hideGuide()}
+ if(touchStart.drag){if(e.cancelable)e.preventDefault();if(!calm())peek(dy)}
+},{passive:false})
+modal.addEventListener('touchend',e=>{
+ if(!touchStart)return
+ const start=touchStart,dy=e.changedTouches[0].clientY-start.y
+ touchStart=null
+ if(!start.drag)return
+ if(e.cancelable)e.preventDefault()
+ const quick=Math.abs(dy)>45&&Date.now()-start.at<350
+ if((quick||Math.abs(dy)>stage.clientHeight*.18)&&Date.now()-lastSwipe>=320)moveShort(dy<0?1:-1,dy)
+ else settle(dy)
+},{passive:false})
 swipeSurface.addEventListener('click',()=>{
- if(!shortMode)return
- modal.classList.add('touch-controls')
- clearTimeout(controlTimer)
- controlTimer=setTimeout(()=>modal.classList.remove('touch-controls'),3500)
+ if(!shortMode||!playback)return
+ hideGuide()
+ // A stuck clip may still start from its own play button, so the next tap goes to the player.
+ if(modal.classList.contains('is-stuck')){const session=playback;modal.classList.add('touch-controls');later(session,()=>modal.classList.remove('touch-controls'),7000);return}
+ const paused=!playback.paused
+ setPaused(paused);playMedia(playback,!paused)
 })
-modal.addEventListener('touchcancel',()=>touchStart=null)
+modal.addEventListener('touchcancel',()=>{if(touchStart?.drag)settle();touchStart=null})
 modal.addEventListener('wheel',e=>{
  if(shortMode&&Math.abs(e.deltaY)>18){e.preventDefault();moveShort(e.deltaY>0?1:-1)}
 },{passive:false})
@@ -361,13 +430,14 @@ modal.addEventListener('wheel',e=>{
 $('#prev').onclick=()=>shortMode?moveShort(-1):openClip(group[(index+group.length-1)%group.length])
 $('#next').onclick=()=>shortMode?moveShort(1):openClip(group[(index+1)%group.length])
 $('.close').onclick=()=>{stopPlayback();modal.close()}
-modal.addEventListener('cancel',stopPlayback)
-window.addEventListener('pagehide',stopPlayback)
-modal.onclose=()=>{hideGuide();clearTransition();clearTimeout(controlTimer);modal.classList.remove('touch-controls');stopPlayback();shortMode=false;shortDetails.hidden=swipeHelp.hidden=true;modal.classList.remove('short-viewer');origin?.focus({preventScroll:true})}
+modal.addEventListener('cancel',()=>stopPlayback())
+window.addEventListener('pagehide',()=>stopPlayback())
+modal.onclose=()=>{hideGuide();modal.classList.remove('touch-controls','is-paused','is-stuck');stopPlayback();slot=null;$('#short-progress').hidden=true;shortMode=false;shortDetails.hidden=swipeHelp.hidden=true;modal.classList.remove('short-viewer');origin?.focus({preventScroll:true})}
 modal.onkeydown=e=>{
+ if(shortMode&&e.key===' '&&!e.target.closest('button,a')){e.preventDefault();swipeSurface.click();return}
  if(shortMode&&['ArrowUp','ArrowDown','PageUp','PageDown'].includes(e.key)){e.preventDefault();moveShort(['ArrowDown','PageDown'].includes(e.key)?1:-1);return}
  if(e.key==='Tab'){
-  const first=$('.close'),last=[...modal.querySelectorAll('button:not([hidden]),video,iframe,a:not([hidden])')].pop()
+  const first=$('.close'),last=[...modal.querySelectorAll('button:not([hidden]),video,iframe,a:not([hidden])')].filter(el=>el.getClientRects().length).pop()
   if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
   else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
  }
