@@ -124,6 +124,7 @@ function watchShort(session){
   last=now
   $('#short-progress').style.transform='scaleX('+(length?Math.min(1,now/length):0)+')'
   if(session.paused)return
+  if(session.manual){if(age===9000)session.poster?.remove();return}
   if(!session.started){
    if(age>=2500&&!session.muted&&!session.forced){session.forced=true;setSound(session,false);playMedia(session)}
    // A provider sometimes fails to load. Try once more before offering the original post.
@@ -260,6 +261,8 @@ function playLocal(session,el){
   session.muted=el.muted=true;el.play().catch(()=>{});if(shortMode)soundState(true)
  })
 }
+// Facebook's iPhone player loads the clip but ignores play(). Show it at once with sound ready, so one tap on its own play button starts it.
+const facebookNeedsTap=/iPhone|iPod/.test(navigator.userAgent)
 function mountFacebook(session,v){
  // Public social-plugin SDK provides the supported player.play()/pause() API.
  const box=document.createElement('div');box.className='fb-slot';slot.prepend(box)
@@ -274,8 +277,9 @@ function mountFacebook(session,v){
    FB.Event.unsubscribe('xfbml.ready',ready)
    if(!currentPlayback(session)){try{msg.instance.pause()}catch{};return}
    session.fb=msg.instance
-   setSound(session,soundWanted&&!soundBlocked&&!session.forced)
-   if(!session.paused)playMedia(session)
+   setSound(session,soundWanted&&(session.manual||!soundBlocked&&!session.forced))
+   if(session.manual)later(session,()=>session.poster?.remove(),300)
+   else if(!session.paused)playMedia(session)
   }
   FB.Event.subscribe('xfbml.ready',ready)
   session.subscriptions.push({release:()=>FB.Event.unsubscribe('xfbml.ready',ready)})
@@ -308,14 +312,15 @@ function show(k,preview=false,forceEmbed=false,keep=false){
  updateShortInfo(k)
  $('#prev').hidden=$('#next').hidden=group.length===1
  stopPlayback(keep)
- modal.classList.remove('touch-controls','is-paused','is-stuck')
+ modal.classList.remove('touch-controls','is-paused','is-stuck','tap-to-play')
  slot=document.createElement('div');slot.className='slide';stage.append(slot)
  const local=preview||v.provider==='mp4'
  const el=document.createElement(local?'video':'iframe')
  stage.style.setProperty('--ratio',v.provider==='instagram'&&!preview?0.74:v.aspect.split('/').reduce((a,b)=>a/b))
  if(local){el.controls=!shortMode;el.loop=shortMode;el.autoplay=true;el.playsInline=true;el.muted=preview||(shortMode&&!soundWanted);if(shortMode&&v.thumbnail)el.poster='assets/'+v.thumbnail}
  else{el.title=$('#now').textContent;el.allow='autoplay; encrypted-media; fullscreen; picture-in-picture';el.allowFullscreen=true}
- const session={serial:++playbackSerial,provider:local?'mp4':v.provider,media:el,timers:[],subscriptions:[],started:false,muted:!soundWanted}
+ const manual=shortMode&&!local&&v.provider==='facebook'&&facebookNeedsTap
+ const session={serial:++playbackSerial,provider:local?'mp4':v.provider,media:el,timers:[],subscriptions:[],started:false,muted:!soundWanted,manual}
  playback=session
  if(shortMode){soundState(preview||!soundWanted);if(local)el.addEventListener('volumechange',()=>{if(currentPlayback(session))soundState(el.muted||el.volume===0)})}
  if(shortMode&&v.thumbnail){const poster=document.createElement('img');poster.className='poster';poster.src='assets/'+v.thumbnail;poster.alt='';slot.append(poster);session.poster=poster}
@@ -338,6 +343,8 @@ function show(k,preview=false,forceEmbed=false,keep=false){
    }).catch(()=>{})
   }
  }
+ $('#short-progress').style.transform='scaleX(0)'
+ modal.classList.toggle('tap-to-play',manual)
  if(shortMode&&!slot.querySelector('.short-blocked'))watchShort(session)
  const original=$('#original')
  original.hidden=!v.canonicalUrl
@@ -418,7 +425,7 @@ swipeSurface.addEventListener('click',()=>{
  if(!shortMode||!playback)return
  hideGuide()
  // A stuck clip may still start from its own play button, so the next tap goes to the player.
- if(modal.classList.contains('is-stuck')){const session=playback;modal.classList.add('touch-controls');later(session,()=>modal.classList.remove('touch-controls'),7000);return}
+ if(modal.matches('.is-stuck,.tap-to-play')){const session=playback;modal.classList.add('touch-controls');later(session,()=>modal.classList.remove('touch-controls'),7000);return}
  const paused=!playback.paused
  setPaused(paused);playMedia(playback,!paused)
 })
@@ -432,7 +439,7 @@ $('#next').onclick=()=>shortMode?moveShort(1):openClip(group[(index+1)%group.len
 $('.close').onclick=()=>{stopPlayback();modal.close()}
 modal.addEventListener('cancel',()=>stopPlayback())
 window.addEventListener('pagehide',()=>stopPlayback())
-modal.onclose=()=>{hideGuide();modal.classList.remove('touch-controls','is-paused','is-stuck');stopPlayback();slot=null;$('#short-progress').hidden=true;shortMode=false;shortDetails.hidden=swipeHelp.hidden=true;modal.classList.remove('short-viewer');origin?.focus({preventScroll:true})}
+modal.onclose=()=>{hideGuide();modal.classList.remove('touch-controls','is-paused','is-stuck','tap-to-play');stopPlayback();slot=null;$('#short-progress').hidden=true;shortMode=false;shortDetails.hidden=swipeHelp.hidden=true;modal.classList.remove('short-viewer');origin?.focus({preventScroll:true})}
 modal.onkeydown=e=>{
  if(shortMode&&e.key===' '&&!e.target.closest('button,a')){e.preventDefault();swipeSurface.click();return}
  if(shortMode&&['ArrowUp','ArrowDown','PageUp','PageDown'].includes(e.key)){e.preventDefault();moveShort(['ArrowDown','PageDown'].includes(e.key)?1:-1);return}

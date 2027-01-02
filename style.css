@@ -399,6 +399,8 @@ html:has(header.is-floating){scroll-padding-top:72px}
 .short-viewer .screen-wrap:after{content:"";position:absolute;inset:auto 0 0;height:min(46%,360px);background:linear-gradient(0deg,#000c,#0007 45%,transparent);pointer-events:none}
 .short-viewer .swipe-surface{display:block;position:absolute;inset:0;z-index:2;touch-action:none}
 .short-viewer.touch-controls .swipe-surface{display:none}
+/* The middle stays open so one tap reaches Facebook's own play button. */
+.short-viewer.tap-to-play .swipe-surface{clip-path:polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,calc(50% - 64px) calc(50% - 64px),calc(50% + 64px) calc(50% - 64px),calc(50% + 64px) calc(50% + 64px),calc(50% - 64px) calc(50% + 64px),calc(50% - 64px) calc(50% - 64px))}
 .short-viewer .swipe-edge{display:block;position:absolute;inset-block:0;width:34px;z-index:2;touch-action:none}
 .short-viewer .swipe-left{left:0}.short-viewer .swipe-right{right:0}
 .short-viewer.is-paused .pause-mark{display:block;position:absolute;z-index:2;inset:0;margin:auto;width:74px;height:74px;opacity:.72;pointer-events:none;filter:drop-shadow(0 1px 8px #0008)}
