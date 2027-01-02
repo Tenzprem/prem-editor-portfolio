@@ -13,8 +13,11 @@ if(film){
   if(wanted&&visible&&!document.hidden&&!$('dialog').open)film.play().catch(()=>{})
   else film.pause()
  }
+ // The reel carries its own titles here, so the large name steps aside.
+ const titles=[[12.2,16.7],[93.4,111.7]],hero=$('.hero')
  function update(){
   const duration=film.duration||125.416
+  hero.classList.toggle('reel-title',titles.some(([from,to])=>film.currentTime>=from&&film.currentTime<to))
   seek.max=duration;seek.value=film.currentTime
   seek.style.setProperty('--progress',(film.currentTime/duration*100)+'%')
   time.textContent=clock(film.currentTime)+' / '+clock(duration)
@@ -42,14 +45,16 @@ if(film){
  new MutationObserver(sync).observe($('dialog'),{attributes:true,attributeFilter:['open']})
  sync()
 }
+let shortFeed
 const shelf=$('#short .short-shelf')
 if(shelf){
  const rail=shelf.querySelector('.vertical'),cards=[...rail.children],tabs=[...$('#short').querySelectorAll('[data-filter]')]
  const id=card=>card.dataset.play||card.dataset.id
- const discoveryCards=cards.filter(card=>!library.shortTail.includes(id(card)))
- let spotlight=discoveryCards.find(card=>id(card)===history.state?.shortSpotlight)
- function pick(){const choices=discoveryCards.filter(card=>card!==spotlight);spotlight=choices[Math.floor(Math.random()*choices.length)]||discoveryCards[0]}
- if(!spotlight)pick()
+ // The first clips are Prem's picks in order. The shuffle button only reaches the clips after them.
+ const shown=cards.filter(card=>!library.shortTail.includes(id(card))),others=shown.slice(library.shortLead)
+ let spotlight=shown.find(card=>id(card)===history.state?.shortSpotlight)||shown[0]
+ if(others.includes(spotlight))shortQueue(id(spotlight))
+ function pick(){const choices=others.filter(card=>card!==spotlight);spotlight=choices[Math.floor(Math.random()*choices.length)]||shown[0];shortQueue(id(spotlight))}
  function select(key){
   tabs.forEach(tab=>tab.setAttribute('aria-pressed',String(tab.dataset.filter===key)))
   cards.forEach(card=>card.hidden=key==='all'?card!==spotlight:!card.dataset.tags.split(' ').includes(key))
@@ -86,15 +91,21 @@ function hideGuide(){clearTimeout(guideTimer);guide.hidden=true}
 function showGuide(){hideGuide();guide.hidden=false;guideTimer=setTimeout(hideGuide,4200)}
 function clearTransition(){transitionAnimation?.cancel();transitionCover?.remove();transitionCover=null}
 const localized=value=>value?.[th?'th':'en']||''
-function shortQueue(){
+// Chosen clips, then the rest in a new random order on each visit, then the clips kept for last.
+function shortQueue(start){
+ if(shortFeed&&!start)return shortFeed
  const ordered=[...document.querySelectorAll('#short .vertical > [data-play], #short .vertical > [data-id]')].map(el=>el.dataset.play||el.dataset.id)
- const ids=ordered.length?ordered:library.shortOrder
- const tail=ids.filter(id=>library.shortTail.includes(id)),representatives=ids.filter(id=>!library.shortTail.includes(id))
- const byOrganization=new Map()
- for(const id of representatives){const org=library.shortInfo[id].organization.en;if(!byOrganization.has(org))byOrganization.set(org,[]);byOrganization.get(org).push(id)}
- const queue=[]
- while(queue.length<representatives.length)for(const clips of byOrganization.values())if(clips.length)queue.push(clips.shift())
- return queue.concat(tail)
+ const ids=ordered.length?ordered:library.shortOrder,org=id=>library.shortInfo[id].organization.en
+ const tail=ids.filter(id=>library.shortTail.includes(id)),shown=ids.filter(id=>!library.shortTail.includes(id))
+ const lead=shown.slice(0,library.shortLead),rest=shown.slice(library.shortLead)
+ // Reshuffle until no organization follows itself. A cap keeps any future clip list safe.
+ for(let tries=0;tries<100;tries++){
+  for(let i=rest.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[rest[i],rest[j]]=[rest[j],rest[i]]}
+  if(rest.includes(start))rest.unshift(...rest.splice(rest.indexOf(start),1))
+  const line=[...lead.slice(-1),...rest,...tail.slice(0,1)]
+  if(line.every((id,i)=>!i||org(id)!==org(line[i-1])))break
+ }
+ return shortFeed=[...lead,...rest,...tail]
 }
 function updateShortInfo(k){
  const info=library.shortInfo[k]
